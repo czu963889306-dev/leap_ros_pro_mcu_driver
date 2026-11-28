@@ -8,6 +8,7 @@
 #include "driver/temperature_sensor.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_system.h"
 
 static const char *TAG = "PERIPHERAL";
 static const TickType_t kCommModeToggleMinTicks = pdMS_TO_TICKS(50);
@@ -16,17 +17,15 @@ static const TickType_t kBootWifiResetLongPressTicks = pdMS_TO_TICKS(3000);
 static const TickType_t kTemperatureSampleTicks = pdMS_TO_TICKS(1000);
 
 static void toggle_wifi_comm_mode() {
-    system_globals().runtime.wifi_comm_mode = SystemGlobals::NextWifiCommMode(system_globals().runtime.wifi_comm_mode);
-    const esp_err_t err = wifi_app().SaveCommMode(static_cast<WifiCommMode>(system_globals().runtime.wifi_comm_mode));
+    const WifiCommMode next_mode = SystemGlobals::NextWifiCommMode(system_globals().runtime.wifi_comm_mode);
+    const esp_err_t err = wifi_app().SaveCommMode(next_mode);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Failed to persist Wi-Fi communication mode: %s", esp_err_to_name(err));
+        return;
     }
 
-    status_led.SetMode(system_globals().runtime.wifi_comm_mode == WifiCommMode::kMicroRos
-        ? StatusLedMode::kSlowBlink
-        : StatusLedMode::kOn);
-    ESP_LOGI(TAG, "Wi-Fi communication mode switched to %s",
-             SystemGlobals::WifiCommModeToDisplayName(system_globals().runtime.wifi_comm_mode));
+    ESP_LOGI(TAG, "Restarting in %s mode", SystemGlobals::WifiCommModeToDisplayName(next_mode));
+    esp_restart();
 }
 
 static bool clear_wifi_for_provisioning() {
@@ -108,7 +107,7 @@ void peripheral_task(void *p) {
                 const TickType_t held_ticks = now - press_start_tick;
                 if (wifi_reset_requested) {
                     ESP_LOGW(TAG, "Restarting after BOOT Wi-Fi reset.");
-                    app_runtime_restart_after_delay_ms(200);
+                    app_runtime_restart_for_provisioning();
                 } else if (press_start_tick != 0 &&
                     held_ticks >= kCommModeToggleMinTicks &&
                     held_ticks <= kCommModeToggleMaxTicks) {

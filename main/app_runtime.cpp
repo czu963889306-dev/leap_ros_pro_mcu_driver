@@ -5,6 +5,7 @@
 
 #include "board.h"
 #include "camera_i2c_client.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_system.h"
@@ -34,11 +35,9 @@ static bool s_runtime_started = false;
 static bool s_comm_task_started = false;
 static TaskHandle_t s_wifi_start_task_handle = nullptr;
 
-static void delayed_restart_task(void *p) {
-    const uint32_t delay_ms = reinterpret_cast<uintptr_t>(p);
-    vTaskDelay(pdMS_TO_TICKS(delay_ms));
-    esp_restart();
-}
+// Hand off a BOOT request across its software reset, for one boot only.
+static constexpr uint32_t kProvisioningBootMarker = 0x41505251;
+RTC_NOINIT_ATTR static volatile uint32_t s_provisioning_boot_marker;
 
 static void start_comm_task(void) {
     if (s_comm_task_started) {
@@ -165,6 +164,10 @@ void app_runtime_startup(void) {
 
     init_device_name();
     init_runtime_config();
+    const bool provisioning_boot = esp_reset_reason() == ESP_RST_SW &&
+                                   s_provisioning_boot_marker == kProvisioningBootMarker;
+    s_provisioning_boot_marker = 0;
+    const bool use_uart = system_globals().runtime.wifi_comm_mode == WifiCommMode::kMicroRosUart;
     init_pid_config();
     shared_i2c_bus_lock_init();
     board_init();
@@ -188,22 +191,19 @@ void app_runtime_startup(void) {
         ESP_LOGE(TAG, "Failed to start gamepad I2C task");
     }
     xTaskCreate(lidar_task, "lidar", 8192, NULL, 4, NULL);
-    if (system_globals().runtime.wifi_comm_mode == WifiCommMode::kMicroRosUart) {
+    if (use_uart) {
         start_comm_task();
     }
     xTaskCreate(camera_task, "camera_task", 4096, NULL, 3, NULL);
-    xTaskCreate(wifi_start_task, "wifi_start", 4096, NULL, 3, &s_wifi_start_task_handle);
+    if (!use_uart || provisioning_boot) {
+        xTaskCreate(wifi_start_task, "wifi_start", 4096, NULL, 3, &s_wifi_start_task_handle);
+    }
 
     s_runtime_started = true;
     ESP_LOGI(TAG, "Leap low runtime started");
 }
 
-void app_runtime_restart_after_delay_ms(uint32_t delay_ms) {
-    xTaskCreate(
-        delayed_restart_task,
-        "app_restart",
-        2048,
-        reinterpret_cast<void *>(static_cast<uintptr_t>(delay_ms)),
-        3,
-        NULL);
+void app_runtime_restart_for_provisioning(void) {
+    s_provisioning_boot_marker = kProvisioningBootMarker;
+    esp_restart();
 }

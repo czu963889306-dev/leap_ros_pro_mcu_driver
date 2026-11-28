@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include <unistd.h>
+#include <algorithm>
 
 #include "driver/uart.h"
 #include "esp_err.h"
@@ -186,12 +187,23 @@ size_t transport_read_uart(
         return 0;
     }
 
-    const int wait_ms = timeout <= 0 ? 0 :
-        (timeout > net_cfg::kMicroRosUartReadMaxWaitMs ? net_cfg::kMicroRosUartReadMaxWaitMs : timeout);
-    const TickType_t ticks = pdMS_TO_TICKS(wait_ms);
-    const int received = uart_read_bytes(ctx->port, buf, len, ticks);
-    taskYIELD();
-    return received > 0 ? static_cast<size_t>(received) : 0;
+    const int available = uart_read_bytes(ctx->port, buf, len, 0);
+    if (available != 0 || timeout <= 0) {
+        return available > 0 ? static_cast<size_t>(available) : 0;
+    }
+
+    // Round a positive wait up to a tick, including on 100 Hz builds.
+    const int wait_ms = std::min(timeout, net_cfg::kMicroRosUartReadMaxWaitMs);
+    const TickType_t ticks = (wait_ms * configTICK_RATE_HZ + 999U) / 1000U;
+    if (uart_read_bytes(ctx->port, buf, 1, ticks) != 1) {
+        return 0;
+    }
+    // The driver can wait again for each fragment. Only block for the first byte.
+    if (len == 1) {
+        return 1;
+    }
+    const int extra = uart_read_bytes(ctx->port, buf + 1, len - 1, 0);
+    return 1 + (extra > 0 ? static_cast<size_t>(extra) : 0);
 }
 
 }  // namespace

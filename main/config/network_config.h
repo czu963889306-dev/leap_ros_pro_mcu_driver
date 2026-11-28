@@ -35,7 +35,7 @@ static constexpr int kMicroRosUartBaudRate = 921600;
 static constexpr size_t kMicroRosUartRxBufferSize = 4096;
 static constexpr size_t kMicroRosUartTxBufferSize = 4096;
 static constexpr int kMicroRosUartReadMaxWaitMs = 5;
-static constexpr uint32_t kMicroRosUartStartupDelayMs = 8000;
+static constexpr uint32_t kMicroRosUartStartupDelayMs = 5000;
 
 static constexpr uart_port_t kLidarUartPort = UART_NUM_1;
 static constexpr int kLidarBaudRate = 230400;
